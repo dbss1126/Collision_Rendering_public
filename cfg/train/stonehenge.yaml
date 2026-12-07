@@ -1,0 +1,32 @@
+# Copyright (c) 2024, NVIDIA CORPORATION.  All rights reserved.
+#
+# NVIDIA CORPORATION and its licensors retain all intellectual property
+# and proprietary rights in and to this software, related documentation
+# and any modifications thereto.  Any use, reproduction, disclosure or
+# distribution of this software and related documentation without an express
+# license agreement from NVIDIA CORPORATION is strictly prohibited.
+
+# See `src/config.py` for the base setup.
+model:
+  white_background: True
+
+bounding:
+  bound_mode: camera_max
+  bound_scale: 1.0
+  outside_level: 0  # No outside region is observed.
+
+regularizer:
+  lambda_T_concen: 0.1
+
+init:
+  sh_degree_init: 0
+  # init_n_level: 7
+
+procedure:
+  # subdivide_all_until: 1000  # Subdivide all at the first time
+  # subdivide_samp_thres: 0.1  # Enable smaller voxels
+  # subdivide_max_num: 7_000_000
+  subdivide_max_num: 5_000_000
+  subdivide_prop: 0.1
+  prune_thres_init: 0.0001
+  prune_thres_final: 0.01

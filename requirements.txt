@@ -1,0 +1,37 @@
+# Install PyTorch and the conda packages first (see README "Install"):
+#   pip install torch torchvision --index-url https://download.pytorch.org/whl/cu128
+#   conda install -c conda-forge pinocchio hpp-fcl pybullet
+
+# scene training and rendering
+numpy
+scipy
+opencv-python
+yacs
+PyYAML
+tqdm
+natsort
+pillow
+imageio
+imageio-ffmpeg
+pycolmap
+lpips
+pytorch-msssim
+git+https://github.com/rahul-goel/fused-ssim/
+
+# meshes, visualization
+trimesh
+open3d
+viser
+matplotlib
+
+# planning and collision checking
+dijkstra3d
+ompl
+python-fcl
+pyoctomap
+rtree
+yourdfpy
+
+# optional
+# gpytoolbox  # extract_mesh.py --use_remesh (upgrades numpy to 2.x)
+# cflib       # script/crazyflie/motion_commander_demo.py

@@ -1,0 +1,76 @@
+model:
+  model_path: ../../output/real_test2
+  iteration: -1
+  port: 7007
+
+planning:
+  # planner: astar # astar, rrt, or rrt_star
+  planner: rrt # astar, rrt, or rrt_star
+  waypoints:
+    - [0.0, 0.0, 0.3]
+    - [1.0, -1.0, 0.3]
+  output: demo_map.bt
+  timeout: 20.0
+  step: 0.05
+  robot_radius: 0.1
+  collision_check_resolution: 0.05
+
+collision:
+  mode: spherical_render
+  octomap_backend: pyoctomap
+
+spherical_render:
+  alpha_threshold: 0.01  # collision detection threshold
+  width: 512
+  height: 512
+  cache_resolution: 0.01  # set -1 to disable caching
+  lipschitz_bound: true
+  angular_bound: true
+  angular_radial_bins: 32 # how many shells to consider
+  angular_dense_max_voxels: 0
+  angular_debug_stats: false
+  bound_debug_stats: false
+  save_passed_alpha_dir: path
+  # save_query_alpha_dir: null 
+  safety_radius: null
+
+voxel:
+  alpha_min: 0.01 # always keep 0.0 and min for spherical render
+  alpha_aggregation: mean # mean, max, or min
+  crop_min: [-5.0, -5.0, -1.0]
+  crop_max: [5.0, 5.0, 2.0]
+  preprocess: true
+  preprocess_mode: local
+  preprocess_max_voxels: 0
+  preprocess_keep_sh: false
+  preprocess_fill_value: -20.0
+
+visualization:
+  show_grid: true
+  mode: voxel+mesh
+  # mode: mesh
+  # max_voxels: 2000000
+  max_voxels: 0
+  path_mesh_output: null
+
+trajectory_optimization:
+  enabled: true
+  # enabled: false
+  iters: 5
+  step_size: 0.5
+  collision_samples: 4
+  initial_collision_alpha_dir: path1
+  smoothness_weight: 1.0
+  collision_weight: 1.0
+  path_length_weight: 10.0
+  alpha_aggregation: top_n
+  alpha_top_n: 32
+  collision_opt_radius: 0.2
+
+conservativeness:
+  # enabled: true
+  enabled: false
+  mesh_path: null
+  output_prefix: null
+  gt_backend: auto
+  mesh_chunk_size: 100000

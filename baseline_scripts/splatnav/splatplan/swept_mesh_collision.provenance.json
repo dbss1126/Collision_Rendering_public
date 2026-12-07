@@ -1,0 +1,6 @@
+{
+  "source": "svraster_path/robot_collision/swept_mesh_collision.py",
+  "source_sha256": "26290e556f6b7e1937548e13bc0046a4deb2c7ced89eeff3316eaafb450b89e3",
+  "method": "continuous_capsule_triangle",
+  "backend": "numpy_float64_rtree"
+}

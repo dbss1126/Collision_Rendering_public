@@ -1,0 +1,169 @@
+# UR10e arm planning in the shelf scene (output/arm/arm_shelf).
+#
+#   conda run -n 3dgs_un python robot_arm_gt_plan.py cfg/arm/robot_arm_shelf.yaml
+#
+# Relative paths are resolved from this YAML file.
+
+model:
+  model_path: ../../output/arm/arm_shelf
+  iteration: -1
+  port: 7007
+
+arm:
+  urdf_path: ../../output/arm/arm_shelf/universalUR10e_spherized_planning2.urdf
+  dof: null
+  generated:
+    link_lengths: null      # null uses the tapered default (6-DOF reach ~0.99 m)
+    link_radius: 0.05
+    base_size: 0.16
+    joint_limit_deg: 160.0
+    output: generated_arm.urdf
+  package_dirs: []
+  end_effector_link: tool0
+  base_pose:
+    position: [0.0, 0.0, 0.0]
+    quaternion_xyzw: [0.0, 0.0, 0.0, 1.0]
+  random_base:
+    position_min: null
+    position_max: null
+    randomize_yaw: true             # random spin about Z, arm stays upright
+    attempts: 200
+    clearance: 0.0                  # extra GT-mesh margin, metres
+    # Reject spawns whose nearest GT surface is beyond the arm's reach, so the
+    # arm always lands somewhere it can actually interact with the scene.
+    require_scene_within_reach: true
+  nominal_joints:
+    shoulder_pan_joint: 0.0
+    shoulder_lift_joint: -2.2
+    elbow_joint: 1.9
+    wrist_1_joint: -1.383
+    wrist_2_joint: -1.57
+    wrist_3_joint: 0.0
+  locked_joints: {}
+  joint_limit_overrides: {}
+  velocity_limit_overrides: {}
+
+planning:
+  # true opens a Viser robot/world editor on model.port. Add at least a start
+  # and goal with the joint sliders, then press Plan; targets below are ignored.
+  interactive_targets: false
+  planner: rrt_connect
+  # planner: lbkpiece
+  timeout: 120.0
+  # null: OMPL's default step, 20% of the joint space's extent (as in MoveIt).
+  range: null
+  max_joint_step: 5.0
+  # Max distance (m) any sphere moves between checked states on an edge.
+  # null -> 0.5 * min voxel size (~0.14 mm here), i.e. ~450 renders per edge.
+  # 1 cm leaves an unchecked sliver of at most r - sqrt(r^2 - (d/2)^2)
+  # = 0.22 mm for the smallest (56 mm) sphere, covered by sphere_padding.
+  max_sphere_motion: 0.01
+  # ompl: OMPL's stock DiscreteMotionValidator, only the state check is ours.
+  motion_validation: ompl
+  random_seed: null
+  # Budget and extra GT-mesh margin for "random" targets (see below).
+  random_target_attempts: 100
+  random_target_clearance: 0.0
+
+  targets:
+    # in - out - in
+    - joint_angles: {shoulder_pan_joint: 0, shoulder_lift_joint: -1.6839, elbow_joint: 1.5959, wrist_1_joint: -1.2943, wrist_2_joint: -0.0126, wrist_3_joint: 0}
+    - joint_angles: {shoulder_pan_joint: 0, shoulder_lift_joint: -2.0609, elbow_joint: 2.4453, wrist_1_joint: -2.0609, wrist_2_joint: 0, wrist_3_joint: 0}
+    # out - in
+    # - joint_angles: {shoulder_pan_joint: 0, shoulder_lift_joint: -3.0913, elbow_joint: 1.5582, wrist_1_joint: -1.383, wrist_2_joint: -1.57, wrist_3_joint: 0}
+    # - joint_angles: {shoulder_pan_joint: 0, shoulder_lift_joint: -1.9352, elbow_joint: 1.7781, wrist_1_joint: -1.2064, wrist_2_joint: -0.2011, wrist_3_joint: 0}
+
+  ik:
+    max_iterations: 200
+    restarts: 20
+    damping: 1.0e-6
+    step_size: 0.5
+    position_tolerance: 1.0e-4
+    orientation_tolerance: 1.0e-3
+
+collision:
+  mode: spherical_render
+  # mode: octomap
+  octomap_backend: pyoctomap
+  sphere_padding: 0.001     # >= the max_sphere_motion sliver (0.22 mm)
+  self_collision_clearance: 0.0
+  self_collision_disabled_pairs: []
+
+sphere_model:
+  # Loads <planning_collision_spheres> from the URDF for spherical_render and
+  # octomap planning only. Simulation still uses the original collision meshes.
+  source: urdf
+  pitch: 0.06
+  max_spheres_per_link: 32
+  coverage_tolerance: 1.0e-6
+  overrides: {}
+  output: arm_sim_spheres.json
+
+spherical_render:
+  alpha_threshold: 0.1
+  width: 512
+  height: 512 
+  cache_resolution: null    # null -> voxel resolution; caching matters a lot here
+  lipschitz_bound: true
+  angular_bound: true
+  angular_radial_bins: 32
+  angular_dense_max_voxels: 0
+  angular_debug_stats: false
+  bound_debug_stats: false
+  save_passed_alpha_dir: null
+  safety_radius: null
+
+voxel:
+  alpha_min: 0.0
+  alpha_aggregation: min
+  crop_min: [-2.2, -2.2, -2.2]
+  crop_max: [2.2, 2.2, 2.2]
+  preprocess: true
+  preprocess_mode: local
+  preprocess_max_voxels: 0
+  preprocess_keep_sh: false
+  preprocess_fill_value: -20.0
+
+trajectory_optimization:
+  enabled: true # each gradient sample renders every link sphere
+  iters: 20
+  step_size: 1.0
+  path_length_weight: 1.0  # normalized joint-space arc length
+  collision_weight: 5.0    # rendered-alpha collision penalty
+  alpha_aggregation: mean
+  alpha_top_n: 32
+  samples_per_segment: 2
+
+visualization:
+  mode: mesh 
+  mesh_path: null           # null -> <dataset>/scene_mesh.ply
+  max_voxels: 200000
+  show_spheres: true
+
+simulation:
+  enabled: true
+  gui: true
+  world_mesh_path: null     # null -> visualization.mesh_path
+  # Identity: the ground-truth mesh must coincide with the voxel field or the
+  # simulated contacts mean nothing.
+  world_mesh_pose:
+    position: [0.0, 0.0, 0.0]
+    quaternion_xyzw: [0.0, 0.0, 0.0, 1.0]
+  # GUI viewpoint. null distance/target frame the arm's swept workspace, so the
+  # camera starts on the arm rather than on the world origin.
+  camera:
+    distance: null
+    yaw: 45.0
+    pitch: -30.0
+    target: null
+  physics_hz: 240
+  velocity_scale: 0.5
+  fallback_max_force: 100.0
+  stop_on_collision: true
+  # Freeze the first collision frame until the PyBullet window is closed.
+  hold_on_collision: true
+  realtime: true
+
+output:
+  trajectory: arm_sim_trajectory.npz
+  report: arm_sim_report.json

@@ -1,0 +1,140 @@
+diff --git a/catnips/nerf/nerf.py b/catnips/nerf/nerf.py
+index a03b67c..7db9b93 100644
+--- a/catnips/nerf/nerf.py
++++ b/catnips/nerf/nerf.py
+@@ -1,5 +1,6 @@
+ import torch
+ import json
++import numpy as np
+ from pathlib import Path
+ import os
+ 
+@@ -8,6 +9,28 @@ from nerfstudio.cameras.rays import Frustums, RaySamples
+ 
+ device = torch.device('cuda' if torch.cuda.is_available() else 'cpu')
+ 
++
++def migrate_legacy_config(config):
++    """Move legacy Nerfstudio camera optimizer settings to the model config."""
++    datamanager = config.pipeline.datamanager
++    model = config.pipeline.model
++
++    if not hasattr(model, "camera_optimizer"):
++        model.camera_optimizer = datamanager.camera_optimizer
++        datamanager.camera_optimizer = None
++
++    return config
++
++
++# Checkpoints contain NumPy scalar metadata under both NumPy 1.x's numpy.core
++# and NumPy 2.x's numpy._core names. Keep weights-only loading for both formats.
++torch.serialization.add_safe_globals([
++    np._core.multiarray.scalar,
++    (np._core.multiarray.scalar, "numpy.core.multiarray.scalar"),
++    np.dtype,
++    type(np.dtype(np.float64)),
++])
++
+ class NeRFWrapper():
+     def __init__(self, config_fp) -> None:
+ 
+@@ -39,6 +62,7 @@ class NeRFWrapper():
+         _, self.pipeline, _, _ = eval_setup(
+             config_path, 
+             test_mode="inference",
++            update_config_callback=migrate_legacy_config,
+         )
+ 
+     def get_density(self, xyz):
+@@ -72,4 +96,4 @@ class NeRFWrapper():
+         return transformed_points
+     
+     def get_exp_name(self):
+-        return self.pipeline
+\ No newline at end of file
++        return self.pipeline
+diff --git a/catnips/purr/purr_utils.py b/catnips/purr/purr_utils.py
+index a97a9d5..3ea4846 100644
+--- a/catnips/purr/purr_utils.py
++++ b/catnips/purr/purr_utils.py
+@@ -102,6 +102,30 @@ def generate_kernel(robot_lims, grid, N):
+ 
+     return torch.tensor(kernel, device=device, dtype=torch.float32)
+ 
++def native_cell_intensity(density, cell_sizes):
++    """Evaluate the existing PURR cell formula without subtractive cancellation.
++
++    In the original implementation, feats is cell_volume times the feature
++    matrix row at (lx, ly, lz). Thus feats @ inverse(features) @ densities is
++    exactly cell_volume * density_at_upper_corner. Computing that identity
++    directly avoids negative intensities from float32 matrix cancellation.
++
++    This preserves the implemented formula; it does not replace it with an
++    eight-corner average or introduce new trilinear integration coefficients.
++    """
++    sizes = np.asarray(cell_sizes, dtype=np.float64)
++    if sizes.shape != (3,) or not np.isfinite(sizes).all() or np.any(sizes <= 0):
++        raise ValueError("PURR cell sizes must be finite and positive")
++    if density.ndim != 3 or min(density.shape) < 2:
++        raise ValueError("PURR density must be a 3D vertex grid with at least two vertices per axis")
++    if not torch.isfinite(density).all().item() or torch.any(density < 0).item():
++        raise ValueError("PURR density must be finite and nonnegative")
++    intensity = float(np.prod(sizes)) * density[1:, 1:, 1:]
++    if not torch.isfinite(intensity).all().item():
++        raise ValueError("PURR cell intensity overflowed; check density and cell sizes")
++    return intensity
++
++
+ # Generates Probabilistically Unsafe Robot Regions
+ def generate_purr(grid, kernel, get_density, discretization=100, density_factor=1., sigma=0.95, Aaux=1e-8, dt=1e-2, Vmax=1e-5, gamma=1.):
+ 
+@@ -116,48 +140,9 @@ def generate_purr(grid, kernel, get_density, discretization=100, density_factor=
+         density = density_factor*get_density(query_pts)
+         density = density.view(pts.shape[:-1])
+ 
+-    #Find the coefficients for the interpolation
+     lx, ly, lz = (grid[0, 1]-grid[0, 0])/discretization, (grid[1, 1]-grid[1, 0])/discretization, (grid[2, 1]-grid[2, 0])/discretization
++    intensity = native_cell_intensity(density, (lx, ly, lz))
+ 
+-    vertices = torch.tensor([
+-        [0., 0., 0.],
+-        [lx, 0., 0.],
+-        [0., ly, 0.],
+-        [0., 0., lz],
+-        [lx, ly, 0.],
+-        [0., ly, lz],
+-        [lx, 0., lz],
+-        [lx, ly, lz]
+-    ], device=device, dtype=torch.float32)
+-
+-    # Evaluating A @ b = rho (b = coefficients of interpolation, A = monomials, rho = density at vertex)
+-    features = torch.stack([torch.ones(8, device=device), vertices[:, 0], vertices[:, 1], vertices[:, 2], 
+-    vertices[:, 0]*vertices[:, 1], vertices[:, 1]*vertices[:, 2], vertices[:, 0]*vertices[:, 2],
+-    vertices[:, 0]*vertices[:, 1]*vertices[:, 2]], dim=-1)
+-
+-    inv_features = torch.inverse(features)
+-
+-    # Splitting based on vertices (x, y, z) in ([0 1], [0 1], [0 1])
+-    x0y0z0 = density[:-1, :-1, :-1]   #[0, 0, 0]
+-    x1y0z0 = density[1:, :-1, :-1]    #[1, 0, 0]
+-    x0y1z0 = density[:-1, 1:, :-1]    #[0, 1, 0]
+-    x0y0z1 = density[:-1, :-1, 1:]    #[0, 0, 1]
+-    x1y1z0 = density[1:, 1:, :-1]     #[1, 1, 0]
+-    x0y1z1 = density[:-1, 1:, 1:]     #[0, 1, 1]
+-    x1y0z1 = density[1:, :-1, 1:]     #[1, 0, 1]
+-    x1y1z1 = density[1:, 1:, 1:]      #[1, 1, 1]
+-
+-    densities = torch.stack([x0y0z0, x1y0z0, x0y1z0, x0y0z1, x1y1z0, x0y1z1, x1y0z1, x1y1z1], dim=0)
+-    coeffs = inv_features @ densities.reshape((8, -1))  #Coefficients (8) for each cell
+-
+-    feats = torch.tensor([lx*ly*lz, lx**2 * ly*lz, ly**2 *lx*lz, 
+-                        lz**2 * lx*ly, lx**2 * ly**2 * lz, ly**2 * lz**2 * lx, 
+-                        lx**2 * lz**2 * ly, (lx*ly*lz)**2], 
+-                        device=device, dtype=torch.float32)
+-
+-    intensity = feats.reshape((1, 8))@coeffs
+-    intensity = intensity.reshape(densities.shape[1:])
+-    
+     #The size of each dimension depends on the relative size between the resolution of the density field and the agent
+     robo_intensity = F.conv3d(intensity[None, None, ...], kernel[None, None, ...]).squeeze().cpu().numpy()
+ 

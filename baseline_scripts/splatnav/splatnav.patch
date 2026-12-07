@@ -1,0 +1,151 @@
+diff --git a/initialization/grid_utils.py b/initialization/grid_utils.py
+index e3e6dbf..25c92b6 100644
+--- a/initialization/grid_utils.py
++++ b/initialization/grid_utils.py
+@@ -18,7 +18,9 @@ class Voxel():
+         
+         # Define max and minimum indices
+         self.min_index = torch.zeros(3, dtype=int, device=self.device)
+-        self.max_index = torch.tensor(self.resolution, dtype=int, device=self.device) - 1
++        self.max_index = torch.as_tensor(
++            self.resolution, dtype=torch.int64, device=self.device
++        ) - 1
+         self.cell_sizes = (upper_bound - lower_bound) / self.resolution
+ 
+         self.grid_centers = None
+@@ -137,7 +139,8 @@ class PointCloudVoxel(Voxel):
+         X, Y, Z = torch.meshgrid(
+             torch.linspace(lower_bound[0], upper_bound[0], resolution[0], device=self.device),
+             torch.linspace(lower_bound[1], upper_bound[1], resolution[1], device=self.device),
+-            torch.linspace(lower_bound[2], upper_bound[2], resolution[2], device=self.device)
++            torch.linspace(lower_bound[2], upper_bound[2], resolution[2], device=self.device),
++            indexing='ij'
+         )
+ 
+         # bottom vertex
+@@ -164,7 +167,8 @@ class PointCloudVoxel(Voxel):
+         X, Y, Z = torch.meshgrid(
+             torch.linspace(self.lower_bound[0] + self.cell_sizes[0]/2, self.upper_bound[0] - self.cell_sizes[0]/2, self.resolution[0], device=self.device),
+             torch.linspace(self.lower_bound[1] + self.cell_sizes[1]/2, self.upper_bound[1] - self.cell_sizes[1]/2, self.resolution[1], device=self.device),
+-            torch.linspace(self.lower_bound[2] + self.cell_sizes[2]/2, self.upper_bound[2] - self.cell_sizes[2]/2, self.resolution[2], device=self.device)
++            torch.linspace(self.lower_bound[2] + self.cell_sizes[2]/2, self.upper_bound[2] - self.cell_sizes[2]/2, self.resolution[2], device=self.device),
++            indexing='ij'
+         )
+         self.grid_centers = torch.stack([X, Y, Z], dim=-1)
+ 
+@@ -183,7 +187,11 @@ class PointCloudVoxel(Voxel):
+         lib_module = unfoldNd.UnfoldNd(
+             kernel_size, dilation=1, padding=padding, stride=1
+         )
+-        unfolded = lib_module(self.non_navigable_grid.to(dtype=torch.float32)[None, None]).squeeze()     # kernel_size x N x N x N
++        # Remove only the batch dimension. ``squeeze()`` also removes the
++        # kernel dimension for a 1x1x1 robot mask, breaking mask indexing.
++        unfolded = lib_module(
++            self.non_navigable_grid.to(dtype=torch.float32)[None, None]
++        )[0]
+         unfolded = unfolded.to(dtype=bool)
+ 
+         # Take the maxpool3d of the binary grid
+@@ -213,7 +221,8 @@ class GSplatVoxel(Voxel):
+         X, Y, Z = torch.meshgrid(
+             torch.linspace(self.lower_bound[0] + self.cell_sizes[0]/2, self.upper_bound[0] - self.cell_sizes[0]/2, self.resolution[0], device=self.device),
+             torch.linspace(self.lower_bound[1] + self.cell_sizes[1]/2, self.upper_bound[1] - self.cell_sizes[1]/2, self.resolution[1], device=self.device),
+-            torch.linspace(self.lower_bound[2] + self.cell_sizes[2]/2, self.upper_bound[2] - self.cell_sizes[2]/2, self.resolution[2], device=self.device)
++            torch.linspace(self.lower_bound[2] + self.cell_sizes[2]/2, self.upper_bound[2] - self.cell_sizes[2]/2, self.resolution[2], device=self.device),
++            indexing='ij'
+         )
+         self.grid_centers = torch.stack([X, Y, Z], dim=-1)
+ 
+@@ -331,7 +340,10 @@ class GSplatVoxel(Voxel):
+             lib_module = unfoldNd.UnfoldNd(
+                 kernel_size, dilation=1, padding=padding, stride=1
+             )
+-            unfolded = lib_module(self.non_navigable_grid.to(dtype=torch.float32)[None, None]).squeeze()     # kernel_size x N x N x N
++            # Preserve the kernel dimension when the mask is 1x1x1.
++            unfolded = lib_module(
++                self.non_navigable_grid.to(dtype=torch.float32)[None, None]
++            )[0]
+             unfolded = unfolded.to(dtype=bool)
+ 
+             # Take the maxpool3d of the binary grid
+@@ -365,7 +377,8 @@ class GSplatVoxel(Voxel):
+         X, Y, Z = torch.meshgrid(
+             torch.linspace(lower_bound[0], upper_bound[0], resolution[0], device=self.device),
+             torch.linspace(lower_bound[1], upper_bound[1], resolution[1], device=self.device),
+-            torch.linspace(lower_bound[2], upper_bound[2], resolution[2], device=self.device)
++            torch.linspace(lower_bound[2], upper_bound[2], resolution[2], device=self.device),
++            indexing='ij'
+         )
+ 
+         # bottom vertex
+diff --git a/splat/splat_utils.py b/splat/splat_utils.py
+index 2d9fb90..4ffb558 100644
+--- a/splat/splat_utils.py
++++ b/splat/splat_utils.py
+@@ -22,6 +22,15 @@ class GSplatLoader():
+         
+     def load_gsplat_from_nerfstudio(self, gsplat_location):
+ 
++        # Nerfstudio's Splatfacto model currently allocates some tensors with
++        # ``.cuda()`` while constructing the evaluation pipeline.  That makes
++        # an otherwise device-agnostic visualization fail on machines without
++        # an available CUDA GPU.  Visualization only needs the learned Gaussian
++        # parameters, so load them straight from the checkpoint on CPU.
++        if self.device.type == "cpu":
++            self.load_gsplat_checkpoint(gsplat_location)
++            return
++
+         self.splat = GaussianSplat(gsplat_location,
+                     test_mode= "inference",
+                     dataset_mode = 'train',
+@@ -43,6 +52,43 @@ class GSplatLoader():
+ 
+         return
+ 
++    def load_gsplat_checkpoint(self, config_path):
++        checkpoint_dir = config_path.parent / "nerfstudio_models"
++        checkpoints = sorted(checkpoint_dir.glob("step-*.ckpt"))
++        if not checkpoints:
++            raise FileNotFoundError(
++                f"No Nerfstudio checkpoint found in {checkpoint_dir}"
++            )
++
++        checkpoint_path = checkpoints[-1]
++        checkpoint = torch.load(
++            # Nerfstudio checkpoints include NumPy scalar metadata in addition
++            # to tensors, so they cannot be read with weights_only=True.
++            checkpoint_path, map_location=self.device, weights_only=False
++        )
++        state = checkpoint["pipeline"]
++
++        def parameter(name):
++            suffixes = (f"gauss_params.{name}", f"_model.{name}")
++            matches = [value for key, value in state.items() if key.endswith(suffixes)]
++            if len(matches) != 1:
++                raise KeyError(
++                    f"Expected one '{name}' tensor in {checkpoint_path}, "
++                    f"found {len(matches)}"
++                )
++            return matches[0].detach().clone().to(self.device)
++
++        self.means = parameter("means")
++        self.rots = parameter("quats")
++        self.scales = torch.exp(parameter("scales"))
++        self.covs_inv = compute_cov(self.rots, 1 / self.scales)
++        self.covs = compute_cov(self.rots, self.scales)
++        self.colors = SH2RGB(parameter("features_dc"))
++        self.opacities = torch.sigmoid(parameter("opacities"))
++
++        print(f"Loaded GSplat checkpoint {checkpoint_path}")
++        print(f"There are {self.means.shape[0]} Gaussians in the GSplat model")
++
+     def load_gsplat_from_json(self, gsplat_location):
+ 
+         with open(gsplat_location, 'r') as f:
+@@ -127,4 +173,4 @@ class DummyGSplatLoader(GSplatLoader):
+         else:
+             self.colors = 0.5*torch.ones(means.shape[0], 3).to(self.device)
+ 
+-        return
+\ No newline at end of file
++        return
